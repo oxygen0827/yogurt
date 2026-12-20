@@ -9,10 +9,14 @@ type Turn = { startMs: number; endMs: number; speaker: number }
 type Part = Turn & { text: string }
 type Result = { voices: Voice[]; turns: Turn[]; replacements?: { id: number; parts: Part[] }[] }
 type Review = Result & { endedAt: number | null; names?: Record<number, string> }
-type Profile = { name: string; vector: number[] }
+type Profile = { name: string; vectors: number[][] }
+type StoredProfile = { name: string; vector?: number[]; vectors?: number[][] }
 const dims = 192
+const MAX_VECTORS_PER_PROFILE = 8
+const DUPLICATE_VECTOR_SIMILARITY = 0.98
 const validVector = (v: unknown): v is number[] => Array.isArray(v) && v.length === dims &&
   v.every(Number.isFinite) && Math.abs(Math.hypot(...v) - 1) < .01
+const cosine = (a: number[], b: number[]) => a.reduce((sum, x, i) => sum + x * b[i], 0)
 export const sshTarget = (target: unknown): target is string => typeof target === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(target)
 const validName = (name: unknown): name is string =>
   typeof name === 'string' && name.length <= 80 && !/[\x00-\x1f]/.test(name)
@@ -56,12 +60,30 @@ function analyze(target: string, file: string, segments: Segment[]): Promise<Res
   })
 }
 
+function normalizeProfiles(raw: unknown): Profile[] {
+  if (!Array.isArray(raw)) return []
+  const out: Profile[] = []
+  for (const item of raw as StoredProfile[]) {
+    if (!item || typeof item !== 'object' || !validName(item.name)) continue
+    const vectors = Array.isArray(item.vectors)
+      ? item.vectors.filter(validVector)
+      : validVector(item.vector) ? [item.vector] : []
+    if (vectors.length) out.push({ name: item.name, vectors: vectors.slice(-MAX_VECTORS_PER_PROFILE) })
+  }
+  return out
+}
+
+function reinforceVectors(existing: number[][], incoming: number[]): number[][] {
+  const distinct = existing.filter(v => cosine(v, incoming) < DUPLICATE_VECTOR_SIMILARITY)
+  return [...distinct, incoming].slice(-MAX_VECTORS_PER_PROFILE)
+}
+
 export function matches(voices: Voice[], profiles: Profile[]) {
   const proposed = new Map<number, string>()
   for (const { id, vector } of voices) {
     if (!vector) continue
     const [best, rival] = profiles.map(p => ({
-      name: p.name, score: vector.reduce((sum, x, i) => sum + x * p.vector[i], 0),
+      name: p.name, score: Math.max(...p.vectors.map(pv => cosine(vector, pv))),
     })).sort((a, b) => b.score - a.score)
     if (best && best.score >= .68 && best.score - (rival?.score ?? 0) >= .12) proposed.set(id, best.name)
   }
@@ -107,7 +129,7 @@ export function speakerReview(o: { dir: string; store: Store; target: () => stri
     writeFileSync(path + '.tmp', JSON.stringify(value), { mode: 0o600 })
     renameSync(path + '.tmp', path)
   }
-  const profiles = () => read<Profile[]>(profileFile, [])
+  const profiles = () => normalizeProfiles(read<unknown>(profileFile, []))
   const result = (id: string) => {
     const r = read<Review | null>(file(id), null)
     return r !== null && r.endedAt === o.store.meeting(id)?.endedAt ? r : null
@@ -138,9 +160,9 @@ export function speakerReview(o: { dir: string; store: Store; target: () => stri
         for (const v of r.voices) {
           const name = names.get(v.id)
           if (!name || !v.vector) continue
-          const index = next.findIndex(p => p.name === name)
-          if (index === -1) next.push({ name, vector: v.vector })
-          else next[index] = { name, vector: v.vector }
+          const existing = next.find(p => p.name === name)
+          if (!existing) next.push({ name, vectors: [v.vector] })
+          else existing.vectors = reinforceVectors(existing.vectors, v.vector)
         }
         write(profileFile, next)
       }
