@@ -14,6 +14,7 @@ import { Workspace } from './components/Workspace'
 import { command, onMac } from './keys'
 import { TrashToast } from './components/TrashToast'
 import { Trash } from './screens/Trash'
+import { MeetingData } from './screens/MeetingData'
 import { ChatPage } from './screens/ChatPage'
 import { BootScreen } from './components/BootScreen'
 import { bootHoldMs } from '../../shared/onboarding'
@@ -185,6 +186,7 @@ export function App() {
   if (!setup || !plan || holding) return <div data-testid="app-shell" className="h-full bg-bg"><TitleBar /><BootScreen /></div>
   const noteId = route.startsWith('/note/') ? route.slice(6) : null
   const settings = route === '/settings' || route.startsWith('/settings/')
+  const dataManager = route === '/data'
   const trash = route === '/trash'
   const chatId = route === '/chat' ? null : route.startsWith('/chat/') ? route.slice(6) : undefined
   const folderId = route.startsWith('/folder/') ? route.slice('/folder/'.length) : null
@@ -198,6 +200,7 @@ export function App() {
     onResumeRequested={resumeRequested ? () => { setResumeRequested(false); rememberRoute(route) } : undefined}
     folderSuggestion={suggestedFolder ? { folder: suggestedFolder, dismiss: () => dismissFolderSuggestion(noteId) } : undefined} />
     : chatId !== undefined ? <ChatPage id={chatId} go={go} openSource={openSource} />
+    : dataManager ? <MeetingData open={open} />
     : trash ? <Trash open={open} /> : folderScreen || <Home open={open} openFolder={(id) => go(`/folder/${id}`)} agendaJump={agendaJump} />
   return (
     <div data-testid="app-shell" className={`h-full text-ink ${ready ? 'bg-transparent' : 'bg-bg'}`}>

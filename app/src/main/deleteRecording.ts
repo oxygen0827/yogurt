@@ -13,6 +13,8 @@ export async function deleteRecording(id: string, p: {
   removed: (id: string) => void
   /** Supplied only for automatic deletion, checked again after the recorder settles. */
   keep?: (endedAt: number | null) => boolean
+  /** Allow explicit manual cleanup even when a meeting has no saved transcript yet. */
+  allowUntranscribed?: boolean
 }): Promise<DeleteRecordingResult> {
   if (!isId(id)) return 'missing'
   const blocked = (): DeleteRecordingResult | undefined => {
@@ -20,7 +22,7 @@ export async function deleteRecording(id: string, p: {
     if (!m) return 'missing'
     if (m.state === 'recording' || p.busy(id)) return 'recording'
     if (p.keep && (p.keep(m.endedAt) || !p.store.notes(id).enhanced?.trim())) return 'kept'
-    if (m.transcriptionPending || !p.store.segments(id).some(s => s.text.trim())) return 'not-transcribed'
+    if (!p.allowUntranscribed && (m.transcriptionPending || !p.store.segments(id).some(s => s.text.trim()))) return 'not-transcribed'
   }
   try {
     const before = blocked()

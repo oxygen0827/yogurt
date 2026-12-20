@@ -81,6 +81,7 @@ import { hookFolders } from './foldersIpc'
 import { hookMcp } from './mcp'
 import { startedHidden } from './mcp/paths'
 import { deleteRecording } from './deleteRecording'
+import { deleteMeetingSummary, deleteMeetingTranscript, listMeetingData } from './meetingData'
 import { AUDIO_SCHEME, audioExts, createAudioHandler, trackFile, type AudioExt } from './audio'
 import { helperDecode, wavDecode } from './asr/backfill'
 import { finishQuit, hookUpdates, isPreviewBuild, updateOfferChanged, updatesOn } from './updates'
@@ -697,12 +698,13 @@ app.whenReady().then(() => {
   })
   const folderSuggestions = createFolderSuggestions({ store, queue, model, changed: () => win?.webContents.send('folders:changed') })
   let resumingId: string | null = null
-  const removeRecording = (id: string, automatic = false) => deleteRecording(id, {
+  const removeRecording = (id: string, automatic = false, allowUntranscribed = false) => deleteRecording(id, {
     store, dirOf: meetingDir,
     busy: id => resumingId === id || stopSavePending(id) || speakers.busy(id),
     settle: async id => { await rejoined; await recordingFinished(id); await transcriptFinished(id) },
     removed: id => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send('audio:deleted', id) },
     ...(automatic ? { keep: endedAt => keepsRecording(loadSettings(settingsFile), endedAt) } : {}),
+    ...(allowUntranscribed ? { allowUntranscribed: true } : {}),
   })
   const notes = hookNotes({
     summarized: id => { folderSuggestions.schedule(id); void removeRecording(id, true) },
@@ -804,6 +806,30 @@ app.whenReady().then(() => {
   const finishedMeeting = (id: string) => { const m = store.meeting(id); return !!m && m.state !== 'recording' }
   protocol.handle(AUDIO_SCHEME, createAudioHandler({ dirOf: meetingDir, known: finishedMeeting, ready: async (id) => { await rejoined; await recordingSettled(id); if (isFake()) await waitForFakeAudioMetadata() }, exts: audioKinds }))
   ipcMain.handle('audio:delete', (_e, id: unknown) => isId(id) ? removeRecording(id) : 'missing')
+  const meetingBusy = (id: string) => resumingId === id || stopSavePending(id) || speakers.busy(id)
+  const notifyDataChanged = (id: string) => {
+    void indexer.schedule()
+    files.sync(id)
+    win?.webContents.send('notes:changed', { meetingId: id, ...store.notes(id), status: 'idle', draft: '', peopleChanged: false })
+    win?.webContents.send('transcript:speakers', id)
+    sendWidgetTranscript('transcript:speakers', id)
+    win?.webContents.send('meetings:changed')
+  }
+  ipcMain.handle('meeting-data:list', () => listMeetingData({ store, dirOf: meetingDir, busy: meetingBusy }))
+  ipcMain.handle('meeting-data:delete-audio', (_e, id: unknown) => isId(id) ? removeRecording(id, false, true) : 'missing')
+  ipcMain.handle('meeting-data:delete-summary', (_e, id: unknown) => deleteMeetingSummary(id, {
+    store,
+    cancel: (mid) => { queue.cancel(mid) },
+    busy: meetingBusy,
+    notify: notifyDataChanged,
+  }))
+  ipcMain.handle('meeting-data:delete-transcript', (_e, id: unknown) => deleteMeetingTranscript(id, {
+    store,
+    cancel: (mid) => { queue.cancel(mid) },
+    busy: meetingBusy,
+    settle: async (mid) => { await rejoined; await recordingFinished(mid); await transcriptFinished(mid) },
+    notify: notifyDataChanged,
+  }))
   ipcMain.handle('audio:tracks', async (_e, id: unknown) => {
     if (!isId(id) || !finishedMeeting(id)) return []
     // a join (after the meeting, or left over from a crash and redone at launch) rewrites the files: wait for it, 30 s at most

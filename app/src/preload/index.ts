@@ -145,6 +145,12 @@ const api: YogurtApi = {
       return () => ipcRenderer.removeListener('speakers:changed', on)
     },
   },
+  meetingData: {
+    list: () => ipcRenderer.invoke('meeting-data:list'),
+    deleteAudio: (id) => ipcRenderer.invoke('meeting-data:delete-audio', id),
+    deleteSummary: (id) => ipcRenderer.invoke('meeting-data:delete-summary', id),
+    deleteTranscript: (id) => ipcRenderer.invoke('meeting-data:delete-transcript', id),
+  },
   audio: {
     delete: (id) => ipcRenderer.invoke('audio:delete', id),
     onDeleted: (cb) => {

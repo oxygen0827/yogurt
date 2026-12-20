@@ -15,6 +15,17 @@ export type OnboardingPlan = { intro: boolean; steps: OnboardingStep[] }
 export type MissingPermission = { kind: PermissionKind; status: Access; essential: boolean }
 export type DeleteRecordingResult = 'deleted' | 'missing' | 'recording' | 'not-transcribed' | 'kept' | 'failed'
 
+export type MeetingDataItem = {
+  id: string
+  title: string
+  startedAt: number
+  state: Meeting['state']
+  busy: boolean
+  audioBytes: number
+  summaryChars: number
+  transcriptCount: number
+}
+
 export type Theme = 'light' | 'dark' | 'system'
 /** The capture has stopped, but its final database state may still need an explicit retry. */
 export type TranscriptionEngine = 'wetype' | 'whisper' | 'unavailable'
@@ -201,6 +212,12 @@ export type YogurtApi = {
     import(): Promise<{ ok: true; added: number; skipped: number } | { ok: false; error: 'cancelled' | 'recording' | 'newer' | 'invalid' | 'failed' }>
     /** the file just exported, in Finder */
     show(): void
+  }
+  meetingData: {
+    list(): Promise<MeetingDataItem[]>
+    deleteAudio(id: string): Promise<DeleteRecordingResult>
+    deleteSummary(id: string): Promise<boolean>
+    deleteTranscript(id: string): Promise<boolean>
   }
   /** a meeting's recording, played at yogurt-audio://<meetingId>/<track> */
   audio: {
