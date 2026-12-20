@@ -1,13 +1,13 @@
 import { existsSync } from 'node:fs'
 import { afterEach, describe, expect, it } from 'vitest'
-import { companyOf, forgetOwnEmails, meetingWords, noteOwnEmail, dictionaryFiles, respell, setJargon, setOwnerName, spellingLine, whisperPrompt } from '../src/main/vocab'
+import { companyOf, forgetOwnEmails, meetingWords, noteOwnEmail, dictionaryFiles, respell, setCorrections, setJargon, setOwnerName, spellingLine, whisperPrompt } from '../src/main/vocab'
 import { enhancePrompt } from '../src/main/notes/enhance'
 import { contextTail } from '../src/main/chat'
 import { parseEvents } from '../src/main/calendar'
 
 const noDictionary = !existsSync('/usr/share/dict/words')
 
-afterEach(() => { setOwnerName(() => ''); setJargon(() => []); forgetOwnEmails() })
+afterEach(() => { setOwnerName(() => ''); setJargon(() => []); setCorrections(() => []); forgetOwnEmails() })
 
 const robin = { title: 'Northwind Integration and Zentrik Data with Robin', titleSource: 'calendar' as const, attendees: [{ name: 'Robin Smith', email: 'robin@northwind.com' }, { name: 'Tarun Mehra', email: 'tarun@gmail.com' }] }
 
@@ -141,5 +141,19 @@ describe('the word list for lowercase respelling', () => {
     expect(dictionaryFiles('darwin', '/R')).toEqual(['/usr/share/dict/words'])
     expect(dictionaryFiles('win32', 'C:\\Y\\resources')[0]).toMatch(/resources[\\/]dict[\\/]words$/)
     expect(dictionaryFiles('linux', '/opt/y/resources')).toEqual([expect.stringMatching(/[\\/]opt[\\/]y[\\/]resources[\\/]dict[\\/]words$/), expect.stringMatching(/resources[\\/]dict[\\/]words$/), '/usr/share/dict/words'])
+  })
+})
+
+describe('learned ASR corrections', () => {
+  it('applies explicit Chinese and English correction rules in respell and annotates spellingLine', () => {
+    setCorrections(() => [
+      { wrong: '袁绍红', right: '少红颜' },
+      { wrong: 'whispar', right: 'whisper' },
+    ])
+    const w = meetingWords({ title: '', titleSource: 'user', attendees: [] })
+    expect(respell('今天讨论多少袁绍红，以及 whispar 模型和 whispering。', w))
+      .toBe('今天讨论多少少红颜，以及 whisper 模型和 whispering。')
+    expect(spellingLine(w)).toContain('少红颜 (often misheard as: 袁绍红)')
+    expect(spellingLine(w)).toContain('whisper (often misheard as: whispar)')
   })
 })

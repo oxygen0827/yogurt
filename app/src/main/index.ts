@@ -57,8 +57,9 @@ import { transcriptionEngine, usesOnlineSpeech, hookTranscription, transcribeRec
 import { hookCallNames, type Watch } from './callNames'
 import { helperWatch, macCallWatch, killAllWatches } from './callNames/watch'
 import { macFullName } from './user'
-import { setJargon, setOwnerName } from './vocab'
-import { cleanJargon } from '../shared/jargon'
+import { setCorrections, setJargon, setOwnerName } from './vocab'
+import { cleanCorrections, cleanJargon } from '../shared/jargon'
+import { createHotwordLearner } from './hotwords'
 import { setGenericTitles } from './titles'
 import { installAppMenu } from './appMenu'
 import { UtilityEngine } from './engine'
@@ -545,6 +546,13 @@ app.whenReady().then(() => {
   const me = () => loadSettings(settingsFile).myName?.trim() || macName()
   setOwnerName(me)
   setJargon(() => cleanJargon(loadSettings(settingsFile).jargon))
+  setCorrections(() => cleanCorrections(loadSettings(settingsFile).corrections))
+  const hotwords = createHotwordLearner({
+    getJargon: () => cleanJargon(loadSettings(settingsFile).jargon),
+    setJargon: (jargon) => { updateSettings(settingsFile, { jargon: jargon.length ? jargon : undefined }) },
+    getCorrections: () => cleanCorrections(loadSettings(settingsFile).corrections),
+    setCorrections: (corrections) => { updateSettings(settingsFile, { corrections: corrections.length ? corrections : undefined }) },
+  })
   // names from the call: the call app is read while a meeting records, and each line of the other side gets the name talking then
   const callNames = hookCallNames({
     store, watch: !caps.callNames ? () => ({ stop() {} }) : isFake() ? fakeCallWatch : process.platform === 'darwin' ? macCallWatch(helperPath) : helperWatch(helperPath), myNames: () => [me(), macName()],
@@ -698,6 +706,7 @@ app.whenReady().then(() => {
   })
   const notes = hookNotes({
     summarized: id => { folderSuggestions.schedule(id); void removeRecording(id, true) },
+    onNoteEdited: (id, side, before, after) => { hotwords.learn(id, side, before, after) },
     // Windows and Linux: a note waiting while the model loads says so (a Mac shows what it always did)
     showLoading: true,
     store, queue, model, language: meetingLanguage, onStop: onMeetingStopSaved, named: (id) => callNames.finished(id), earlier: id => speakerTarget() ? [] : readAhead.parts(id), me,

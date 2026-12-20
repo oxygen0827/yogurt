@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { isLocale } from '../shared/i18n'
+import type { JargonCorrection } from '../shared/jargon'
 import { spokenOf, type Spoken } from '../shared/spoken'
 
 /** theme: light or dark regardless of the system; follows the system when left out. language: the interface's, the computer's when left out */
@@ -40,6 +41,8 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   hideEventsWithoutCallLink?: boolean
   /** names, products and acronyms to spell right in transcripts and notes (shared/jargon.ts) */
   jargon?: string[]
+  /** learned or manual ASR correction rules (shared/jargon.ts) */
+  corrections?: JargonCorrection[]
   /** the language people speak in meetings: English only unless 'multi' (shared/spoken.ts) */
   cloud?: { enabled: boolean; url: string; model: string; secret?: string }
   speakerHost?: string

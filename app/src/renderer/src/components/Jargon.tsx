@@ -2,22 +2,36 @@ import { LoadingContent } from './LoadingContent'
 import { useEffect, useRef, useState } from 'react'
 import { BookA, Plus, X } from 'lucide-react'
 import { t } from '../../../shared/i18n'
-import { addTerm, MAX_TERM, MAX_TERMS } from '../../../shared/jargon'
+import { addCorrection, addTerm, MAX_TERM, MAX_TERMS, parseJargonEntry, removeCorrection, type JargonCorrection } from '../../../shared/jargon'
 
 /** Settings → Language: names, products and acronyms the person wants spelled right. Enter adds, Backspace in the empty field takes the last one off */
 export function Jargon() {
   const [loaded, setLoaded] = useState(false)
   const [terms, setTerms] = useState<string[]>([])
+  const [corrections, setCorrections] = useState<JargonCorrection[]>([])
   const [text, setText] = useState('')
   const input = useRef<HTMLInputElement>(null)
-  useEffect(() => { void window.yogurt.settings.get().then((p) => { setTerms(p.jargon); setLoaded(true) }) }, [])
+  useEffect(() => {
+    void window.yogurt.settings.get().then((p) => {
+      setTerms(p.jargon)
+      setCorrections(p.corrections ?? [])
+      setLoaded(true)
+    })
+  }, [])
   // main cleans the list the same way, so what is shown is what is saved
   const save = (next: string[]) => { setTerms(next); void window.yogurt.settings.setJargon(next) }
-  const next = addTerm(terms, text)
-  const fresh = next !== terms
+  const saveCorrections = (next: JargonCorrection[]) => { setCorrections(next); void window.yogurt.settings.setCorrections(next) }
+  const parsed = parseJargonEntry(text)
+  const nextTerms = parsed?.kind === 'term' ? addTerm(terms, parsed.term) : parsed?.kind === 'correction' ? addTerm(terms, parsed.right) : terms
+  const nextRules = parsed?.kind === 'correction' ? addCorrection(corrections, { wrong: parsed.wrong, right: parsed.right }) : corrections
+  const fresh = parsed?.kind === 'correction' ? nextRules !== corrections : nextTerms !== terms
+  const preview = parsed?.kind === 'correction' ? `${parsed.wrong} → ${parsed.right}` : nextTerms.at(-1) ?? ''
   const full = terms.length >= MAX_TERMS
   const add = () => {
-    if (fresh) save(next)
+    if (parsed?.kind === 'correction' && nextRules !== corrections) {
+      saveCorrections(nextRules)
+      if (nextTerms !== terms) save(nextTerms)
+    } else if (fresh) save(nextTerms)
     // a term already there is let go (its chip is right there); with the list full, what was typed stays
     if (fresh || (text.trim() && !full)) setText('')
     input.current?.focus()
@@ -25,6 +39,7 @@ export function Jargon() {
   const keys = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') { e.preventDefault(); add() }
     else if (e.key === 'Escape' && text) { e.preventDefault(); setText('') }
+    else if (e.key === 'Backspace' && !text && corrections.length) { e.preventDefault(); saveCorrections(corrections.slice(0, -1)) }
     else if (e.key === 'Backspace' && !text && terms.length) { e.preventDefault(); save(terms.slice(0, -1)) }
   }
   return (
@@ -42,7 +57,18 @@ export function Jargon() {
               </button>
             </span>
           ))}
-          <input ref={input} id="jargon-input" data-testid="jargon-input" value={text} maxLength={MAX_TERM + 20} autoComplete="off" spellCheck={false}
+          {corrections.map((rule) => {
+            const label = `${rule.wrong} → ${rule.right}`
+            return (
+              <span key={`rule:${rule.wrong.toLowerCase()}`} data-testid="jargon-correction-chip" className="settings-jargon-chip">
+                <span dir="auto">{label}</span>
+                <button type="button" aria-label={t('Remove {name}', { name: label })} onClick={() => { saveCorrections(removeCorrection(corrections, rule)); input.current?.focus() }} className="settings-jargon-remove">
+                  <X size={12} aria-hidden="true" />
+                </button>
+              </span>
+            )
+          })}
+          <input ref={input} id="jargon-input" data-testid="jargon-input" value={text} maxLength={MAX_TERM * 2 + 10} autoComplete="off" spellCheck={false}
             role="combobox" aria-expanded={fresh} aria-controls="jargon-suggestions" aria-autocomplete="list" aria-activedescendant={fresh ? 'jargon-suggest' : undefined}
             placeholder={full ? t('Your list is full. Remove a term to add another.') : t('Add a term and press Enter')}
             onChange={(e) => setText(e.target.value)} onKeyDown={keys} className="settings-jargon-input" />
@@ -51,7 +77,7 @@ export function Jargon() {
               // keeps the field focused, so the next term can be typed straight away
               <li id="jargon-suggest" data-testid="jargon-suggest" role="option" aria-selected="true" onMouseDown={(e) => e.preventDefault()} onClick={add} className="settings-jargon-option">
                 <Plus size={14} aria-hidden="true" className="shrink-0 text-muted" />
-                <span dir="auto" className="truncate">{t('Add "{term}"', { term: next.at(-1)! })}</span>
+                <span dir="auto" className="truncate">{t('Add "{term}"', { term: preview })}</span>
               </li>
             )}
           </ul>

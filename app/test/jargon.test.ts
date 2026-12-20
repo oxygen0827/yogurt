@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addTerm, cleanJargon, MAX_TERM, MAX_TERMS } from '../src/shared/jargon'
+import { addCorrection, addTerm, cleanCorrections, cleanJargon, MAX_TERM, MAX_TERMS, parseJargonEntry, removeCorrection } from '../src/shared/jargon'
 
 describe('personal jargon list', () => {
   it('adds a term trimmed, with inner spaces made single', () => {
@@ -18,5 +18,14 @@ describe('personal jargon list', () => {
     expect(cleanJargon(['a', ' A ', 3, null, 'b ', ''])).toEqual(['a', 'b'])
     expect(cleanJargon('nope')).toEqual([])
     expect(cleanJargon(Array.from({ length: MAX_TERMS + 5 }, (_, i) => `t${i}`))).toHaveLength(MAX_TERMS)
+  })
+  it('manages ASR correction rules and parses arrow syntax', () => {
+    const rules = addCorrection([], { wrong: '袁绍红', right: '少红颜' })
+    expect(rules).toEqual([{ wrong: '袁绍红', right: '少红颜' }])
+    expect(addCorrection(rules, { wrong: '袁绍红', right: '少红颜' })).toBe(rules)
+    expect(removeCorrection(rules, { wrong: '袁绍红', right: '少红颜' })).toEqual([])
+    expect(cleanCorrections([{ wrong: ' a ', right: ' b ' }, { wrong: 'x', right: 'x' }, null])).toEqual([{ wrong: 'a', right: 'b' }])
+    expect(parseJargonEntry('袁绍红 -> 少红颜')).toEqual({ kind: 'correction', wrong: '袁绍红', right: '少红颜' })
+    expect(parseJargonEntry('少红颜')).toEqual({ kind: 'term', term: '少红颜' })
   })
 })

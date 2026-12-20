@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { JargonCorrection } from '../shared/jargon'
 import type { Meeting } from './store'
 
 /**
@@ -7,7 +8,7 @@ import type { Meeting } from './store'
  * (from their email addresses), which speech to text can mishear as a similar word.
  * Whisper gets them as its prompt, and the notes and answers are told how they are spelled.
  */
-export type MeetingWords = { title: string; names: string[]; companies: string[]; /** the person's own list from Settings, spelled as they typed it */ jargon?: string[] }
+export type MeetingWords = { title: string; names: string[]; companies: string[]; /** the person's own list from Settings, spelled as they typed it */ jargon?: string[]; /** learned or manual ASR correction rules */ corrections?: JargonCorrection[] }
 
 /** mail providers: their address says nothing about anyone's company */
 const PROVIDERS = new Set(['gmail', 'googlemail', 'outlook', 'hotmail', 'live', 'msn', 'yahoo', 'ymail', 'icloud', 'me', 'mac', 'aol', 'proton', 'protonmail', 'pm', 'gmx', 'yandex', 'mail', 'fastmail', 'hey', 'zoho', 'qq', '163', '126', 'comcast', 'att', 'verizon'])
@@ -34,6 +35,9 @@ export function noteOwnEmail(email: string | null | undefined): void { if (email
 /** the person's jargon (Settings → Language), read each time so a change counts from the next line on */
 let jargonOf = (): string[] => []
 export const setJargon = (f: () => string[]): void => { jargonOf = f }
+/** learned or manual ASR correction rules (wrong -> right) */
+let correctionsOf = (): JargonCorrection[] => []
+export const setCorrections = (f: () => JargonCorrection[]): void => { correctionsOf = f }
 /** for tests */
 export const forgetOwnEmails = (): void => ownEmails.clear()
 
@@ -49,7 +53,8 @@ export function meetingWords(m: Pick<Meeting, 'title' | 'titleSource' | 'attende
   const companies = unique(emails.filter(Boolean).map((e) => companyOf(e) ?? ''))
   const title = m.titleSource === 'calendar' || m.titleSource === 'user' ? m.title.trim() : ''
   const jargon = unique(jargonOf())
-  return { title, names, companies, ...(jargon.length ? { jargon } : {}) }
+  const corrections = correctionsOf()
+  return { title, names, companies, ...(jargon.length ? { jargon } : {}), ...(corrections.length ? { corrections } : {}) }
 }
 
 const and = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`)
@@ -80,8 +85,20 @@ export function whisperPrompt(w: MeetingWords): string {
 
 /** a rule for the notes and answers; empty when there is nothing to spell */
 export function spellingLine(w: MeetingWords): string {
-  const words = unique([...(w.jargon ?? []), ...w.companies, ...w.names])
-  return words.length ? `- Spelling: the transcript was typed by speech to text, which mishears names. These are spelled right: ${words.join(', ')}. Wherever the transcript has a word that sounds like one of them, write it as spelled here.` : ''
+  const aliases = new Map<string, string[]>()
+  for (const c of w.corrections ?? []) {
+    const key = c.right.toLowerCase()
+    const list = aliases.get(key) ?? []
+    if (!list.includes(c.wrong)) list.push(c.wrong)
+    aliases.set(key, list)
+  }
+  const words = unique([...(w.jargon ?? []), ...(w.corrections ?? []).map((c) => c.right), ...w.companies, ...w.names])
+  if (!words.length) return ''
+  const formatted = words.map((word) => {
+    const wrong = aliases.get(word.toLowerCase())
+    return wrong?.length ? `${word} (often misheard as: ${wrong.join(' / ')})` : word
+  })
+  return `- Spelling: the transcript was typed by speech to text, which mishears names and terms. These are spelled right: ${formatted.join(', ')}. Wherever the transcript has a word or homophone that sounds like one of them, write it as spelled here.`
 }
 
 /** edits between two words, a swap of neighbours counting as one */
@@ -127,16 +144,32 @@ const MIN_RESPELL = 5
  * a word one letter off a company or name of the meeting takes its spelling. Capitalised words only, except for a
  * company that is no everyday word, so ordinary phrases are not changed into names.
  */
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+function applyCorrections(text: string, corrections: JargonCorrection[] | undefined): string {
+  if (!corrections?.length) return text
+  const sorted = [...corrections].sort((a, b) => b.wrong.length - a.wrong.length)
+  let out = text
+  for (const { wrong, right } of sorted) {
+    if (!wrong || !right) continue
+    const asciiWord = /^[\x20-\x7e]+$/.test(wrong) && /^[\p{L}\p{N}]/u.test(wrong) && /[\p{L}\p{N}]$/u.test(wrong)
+    const pattern = asciiWord ? `(?<![\\p{L}\\p{N}_])${escapeRegExp(wrong)}(?![\\p{L}\\p{N}_])` : escapeRegExp(wrong)
+    out = out.replace(new RegExp(pattern, 'giu'), right)
+  }
+  return out
+}
+
 export function respell(text: string, w: MeetingWords): string {
-  const jargon = w.jargon ?? []
+  const corrected = applyCorrections(text, w.corrections)
+  const jargon = unique([...(w.jargon ?? []), ...(w.corrections ?? []).map((c) => c.right)])
   // a term of one word is like a company; the words of a longer one like a person's names
   const terms = jargon.filter((x) => !/\s/.test(x) && x.length >= MIN_RESPELL)
   const people = unique([...w.names, ...jargon.filter((x) => /\s/.test(x))].flatMap((n) => n.split(/\s+/))).filter((x) => x.length >= MIN_RESPELL)
   const companies = unique([...terms, ...w.companies]).filter((x) => x.length >= MIN_RESPELL)
-  if (!people.length && !companies.length) return text
+  if (!people.length && !companies.length) return corrected
   const lowerOk = new Set(companies.filter((c) => !isWord(c)).map((c) => c.toLowerCase()))
   const targets = [...companies, ...people]
-  return text.replace(/\p{L}+/gu, (tok) => {
+  return corrected.replace(/\p{L}+/gu, (tok) => {
     if (tok.length < MIN_RESPELL - 1) return tok
     const low = tok.toLowerCase()
     const capital = tok[0] !== low[0]

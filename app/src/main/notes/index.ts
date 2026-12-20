@@ -45,6 +45,8 @@ export function hookNotes(p: {
   peopleRewriteMs?: number
   /** the person's own name, so the invite's other person is known */
   me?: () => string
+  /** called after a user's manual note edit is saved, with the previous and new markdown */
+  onNoteEdited?: (id: string, side: NoteSide, before: string, after: string) => void
 }) {
   const resuming = new Map<string, object>()
   const live = new Map<string, { status: NoteStatus; draft: string; part?: { part: number; of: number }; step?: 'loading' }>()
@@ -92,8 +94,12 @@ export function hookNotes(p: {
       // A draft arriving during generation is retained rather than silently ignored.
       if (md.length > NOTES_MAX) edit.reason = 'too-long'
       else if (side !== 'enhanced' || live.get(id)?.status !== 'writing') {
+        const prev = side === 'mine' ? p.store.notes(id).mine : p.store.notes(id).enhanced
         p.store.setNotes(id, side === 'mine' ? { mine: md } : { enhanced: md, edited: true })
         edit.status = 'saved'; delete edit.text
+        if (prev != null && prev !== md) {
+          try { p.onNoteEdited?.(id, side, prev, md) } catch (e) { console.error('onNoteEdited failed', id, side, e) }
+        }
       }
     } catch (e) { console.error('note edit was not saved; kept for retry', id, side, e) }
     try { p.send(view(id)) } catch (e) { console.error('could not refresh the note after saving', id, e) }
