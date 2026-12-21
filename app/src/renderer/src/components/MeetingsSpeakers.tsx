@@ -123,6 +123,10 @@ export function MeetingSpeakers({ id, initialOpen }: { id: string; initialOpen: 
   const [applying, setApplying] = useState(false)
   const audio = useRef<HTMLAudioElement>(null)
   const end = useRef(0)
+  const seeking = useRef(false)
+  const cleanupSeek = useRef<(() => void) | null>(null)
+  const [playingId, setPlayingId] = useState<number>()
+  useEffect(() => () => { cleanupSeek.current?.() }, [])
   useEffect(() => {
     let active = true
     function refresh() { void window.yogurt.speakers.get(id).then(review => { if (active) setReview(review) }, () => {}) }
@@ -144,12 +148,43 @@ export function MeetingSpeakers({ id, initialOpen }: { id: string; initialOpen: 
     } catch { setError(true) }
     finally { setApplying(false) }
   }
-  function listen(ms: number, endMs: number) {
+  function listen(id: number, ms: number, endMs: number) {
     const player = audio.current
     if (!player) return
-    end.current = endMs / 1000
-    player.currentTime = ms / 1000
-    void player.play().catch(() => setError(true))
+    cleanupSeek.current?.()
+    cleanupSeek.current = null
+    if (playingId === id && !player.paused) {
+      player.pause()
+      setPlayingId(undefined)
+      return
+    }
+    const target = ms / 1000
+    end.current = Math.max(endMs, ms + 1500) / 1000
+    seeking.current = true
+    player.pause()
+    setError(false)
+    setPlayingId(id)
+
+    const startPlay = () => {
+      seeking.current = false
+      void player.play().catch(() => { setPlayingId(undefined); setError(true) })
+    }
+    const waitSeek = () => {
+      if (Math.abs(player.currentTime - target) < 0.05) { startPlay(); return }
+      const onSeeked = () => { cleanup(); startPlay() }
+      const cleanup = () => { player.removeEventListener('seeked', onSeeked); cleanupSeek.current = null }
+      cleanupSeek.current = cleanup
+      player.addEventListener('seeked', onSeeked, { once: true })
+      player.currentTime = target
+    }
+    if (player.readyState >= 1) waitSeek()
+    else {
+      const onMeta = () => { cleanup(); waitSeek() }
+      const cleanup = () => { player.removeEventListener('loadedmetadata', onMeta); cleanupSeek.current = null }
+      cleanupSeek.current = cleanup
+      player.addEventListener('loadedmetadata', onMeta, { once: true })
+      player.load()
+    }
   }
   return <details className="mx-4 my-3" open={initialOpen || review.busy || (!!review.voices.length && !review.applied) || undefined}>
     <summary>{zh ? '标注说话人' : 'Label speakers'}</summary>
@@ -161,10 +196,13 @@ export function MeetingSpeakers({ id, initialOpen }: { id: string; initialOpen: 
           : <button className="workspace-button" onClick={() => window.yogurt.nav.go('/settings/speakers')}>{zh ? '设置会后说话人识别' : 'Set up post-meeting speaker identification'}</button>}
         {review.voices.length > 0 && <div className="grid gap-2 py-2">
           <p>{zh ? '试听并填写姓名。留空的说话人会保留编号。确认后保存标注和声纹。' : 'Listen and enter names. Unnamed speakers keep their number. Confirm to save labels and enroll voices.'}</p>
-          <audio ref={audio} preload="metadata" src={`yogurt-audio://${id}/them`} onTimeUpdate={() => { if (audio.current && audio.current.currentTime >= end.current) audio.current.pause() }} />
+          <audio ref={audio} preload="metadata" src={`yogurt-audio://${id}/them`}
+            onPause={() => { if (!seeking.current) setPlayingId(undefined) }}
+            onEnded={() => setPlayingId(undefined)}
+            onTimeUpdate={() => { if (!seeking.current && audio.current && audio.current.currentTime >= end.current) audio.current.pause() }} />
           {review.voices.map(voice => <div key={voice.id} className="flex items-center gap-2">
-            <button className="workspace-button" onClick={() => listen(voice.sampleMs, voice.sampleEndMs)}>
-              {zh ? '试听' : 'Listen'} {clock(voice.sampleMs)}
+            <button className="workspace-button" onClick={() => listen(voice.id, voice.sampleMs, voice.sampleEndMs)}>
+              {playingId === voice.id ? (zh ? '停止' : 'Stop') : `${zh ? '试听' : 'Listen'} ${clock(voice.sampleMs)}`}
             </button>
             <label>{zh ? '说话人' : 'Speaker'} {voice.id + 1}{' '}
               <input maxLength={80} value={names[voice.id] ?? voice.name} onChange={e => setNames({ ...names, [voice.id]: e.target.value })} />

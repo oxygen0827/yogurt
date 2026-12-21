@@ -45,6 +45,20 @@ def read_audio(path):
     return torch.from_numpy(np.concatenate(buffers)).unsqueeze(0)
 
 
+MIN_SPEECH_RMS = 0.002
+
+
+def span_rms(wav, start, stop):
+    import torch
+
+    begin = max(0, int(start * RATE))
+    end = min(wav.shape[1], int(stop * RATE))
+    if end <= begin:
+        return 0.0
+    clip = wav[0, begin:end]
+    return float(torch.sqrt(torch.mean(clip * clip)).item())
+
+
 def analyze(model, wav):
     import numpy as np
 
@@ -58,10 +72,16 @@ def analyze(model, wav):
     else:
         _, turns = model.do_clustering(chunks, vectors)
     voices = []
+    remap = {}
     for speaker in sorted({label for _, _, label in turns}):
+        voiced = [(start, stop) for start, stop, label in turns
+                  if label == speaker and span_rms(wav, start, stop) >= MIN_SPEECH_RMS]
+        if not voiced:
+            continue
+        new_id = len(voices)
+        remap[speaker] = new_id
         # Use the longest clusters' clean interiors for enrollment, away from speaker changes.
-        examples = sorted([(start, stop) for start, stop, label in turns if label == speaker],
-                          key=lambda span: span[1] - span[0], reverse=True)[:8]
+        examples = sorted(voiced, key=lambda span: span[1] - span[0], reverse=True)[:8]
         samples = [(start + .2, min(start + 3.2, stop - .2))
                    for start, stop in examples if stop - start >= 2.0]
         vector = None
@@ -70,10 +90,11 @@ def analyze(model, wav):
             embeddings /= np.maximum(np.linalg.norm(embeddings, axis=1, keepdims=True), 1e-8)
             centroid = embeddings.mean(axis=0)
             vector = (centroid / max(float(np.linalg.norm(centroid)), 1e-8)).tolist()
-        voices.append({"id": speaker, "vector": vector, "sampleMs": round(examples[0][0] * 1000),
-                       "sampleEndMs": round(min(examples[0][1], examples[0][0] + 8) * 1000)})
-    return {"turns": [{"startMs": round(a * 1000), "endMs": round(b * 1000), "speaker": c}
-                      for a, b, c in turns if round(a * 1000) < round(b * 1000)],
+        preview = max(examples, key=lambda span: min(span[1] - span[0], 5.0) * span_rms(wav, span[0], span[1]))
+        voices.append({"id": new_id, "vector": vector, "sampleMs": round(preview[0] * 1000),
+                       "sampleEndMs": round(min(preview[1], preview[0] + 8) * 1000)})
+    return {"turns": [{"startMs": round(a * 1000), "endMs": round(b * 1000), "speaker": remap[c]}
+                      for a, b, c in turns if c in remap and round(a * 1000) < round(b * 1000)],
             "voices": voices}
 
 
