@@ -10,11 +10,12 @@ export const CHUNK_WORDS = 300
 
 export type Chunk = { startMs: number; endMs: number; text: string; speakers: string[] }
 
-const who = (s: Segment) => (s.track === 'me' ? 'You' : s.speaker || 'Them')
 const count = (s: string) => s.split(/\s+/).filter(Boolean).length
 
 /** segments: the meeting's visible lines, in order (hidden echo lines are left out by the store) */
-export function chunkTranscript(segments: Segment[]): Chunk[] {
+export function chunkTranscript(segments: Segment[], ownerSpeaker?: string | null): Chunk[] {
+  const me = ownerSpeaker?.trim() || 'You'
+  const who = (s: Segment) => (s.track === 'me' ? me : s.speaker || 'Them')
   // turns, and a turn too long for one chunk as runs of its lines
   const units: Segment[][] = []
   for (const s of segments) {
@@ -30,6 +31,6 @@ export function chunkTranscript(segments: Segment[]): Chunk[] {
     if (last && size + n <= CHUNK_WORDS) { last.push(...u); size += n } else { chunks.push([...u]); size = n }
   }
   return chunks.map((c) => ({
-    startMs: c[0].startMs, endMs: Math.max(...c.map((s) => s.endMs)), text: transcriptText(c), speakers: [...new Set(c.map(who))],
+    startMs: c[0].startMs, endMs: Math.max(...c.map((s) => s.endMs)), text: transcriptText(c, ownerSpeaker), speakers: [...new Set(c.map(who))],
   }))
 }

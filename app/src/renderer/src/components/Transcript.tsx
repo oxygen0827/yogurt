@@ -16,6 +16,7 @@ import { rememberedScroll, useScrollMemory } from '../useScrollMemory'
 import { followGlide, scrollBehavior } from '../motion'
 import { followTarget, inView } from '../../../shared/follow'
 import { afterFinal, joinWords } from '../../../shared/liveWords'
+import { useMeLabel } from './People'
 
 type Line = Omit<Segment, 'id'> & { id?: number }
 const key = (l: { track: string; startMs: number }) => `${l.track}:${l.startMs}`
@@ -24,8 +25,8 @@ const STICK_PX = 24
 /** after their own scroll, playing waits this long before it moves the list, so it never takes over mid-gesture */
 const HANDS_OFF_MS = 400
 
-/** You on the mic; on the other side the name the call app showed talking, Them when it showed none */
-const who = (l: { track: string; speaker?: string | null }): string => (l.track === 'me' ? t('You') : l.speaker || t('Them'))
+/** You on the mic (or the user's configured name); on the other side the name the call app showed talking, Them when it showed none */
+const who = (l: { track: string; speaker?: string | null }, meLabel?: string | null): string => (l.track === 'me' ? meLabel || t('You') : l.speaker || t('Them'))
 
 /** The lines of a meeting, live while it records; `live` holds the lines that arrived while watching */
 function useLines(id: string) {
@@ -155,6 +156,7 @@ export function Transcript({ id, recording, inline = false, active = true, onClo
   focus?: { ms: number; match?: string; seq: number }
 }) {
   const { lines: allLines, live, loaded } = useLines(id)
+  const meLabel = useMeLabel()
   const loadingPhase = useLoadingState(!loaded)
   const { live: liveSaid, previewed } = useLive(id, recording)
   // the mic's copy of the call (hidden as an echo) never shows
@@ -373,9 +375,9 @@ export function Transcript({ id, recording, inline = false, active = true, onClo
             const named = turn.some((x) => !('live' in x))
             return (
               <li key={key(first)} data-testid="transcript-turn" data-track={first.track} className={`transcript-turn flex flex-col gap-[5px] ${me ? 'items-end' : 'items-start'}`}>
-                {/* the other side's name heads their turn; the mic's side needs none, its bubbles sit at the end */}
-                <p className={me ? 'sr-only' : 'turn-head flex items-baseline gap-2 px-1 text-xs'}>
-                  <span data-testid="transcript-who" data-color={color} data-folder-color={color === undefined ? undefined : SPEAKER_COLORS[color]} className={`line-who font-medium ${me ? '' : 'text-muted'} ${named ? 'name-in' : 'invisible'}`}>{who(first)}</span>
+                {/* the other side's name heads their turn; the mic's side shows a header when the user set a custom name */}
+                <p className={me && !meLabel ? 'sr-only' : 'turn-head flex items-baseline gap-2 px-1 text-xs'}>
+                  <span data-testid="transcript-who" data-color={color} data-folder-color={color === undefined ? undefined : SPEAKER_COLORS[color]} className={`line-who font-medium ${me ? 'text-muted' : 'text-muted'} ${named ? 'name-in' : 'invisible'}`}>{who(first, meLabel)}</span>
                   <time className="turn-time tabular-nums text-muted">{clock(first.startMs)}</time>
                 </p>
                 {bubbles(turn).map((b) => (
@@ -385,7 +387,7 @@ export function Transcript({ id, recording, inline = false, active = true, onClo
                       const k = key(x)
                       return (
                         <Fragment key={k}>{i > 0 && ' '}
-                          <Row line={x} focused={k === focusedKey} name={who(x)} query={typed}
+                          <Row line={x} focused={k === focusedKey} name={who(x, meLabel)} query={typed}
                             playing={k === shownKey} playable={playable} focusable={k === tabKey} arrived={live.current.has(k) ? (previewed(x) ? 'settle' : 'fade') : null} onPlay={onPlay} onFocusLine={setFocusKey} />
                         </Fragment>
                       )

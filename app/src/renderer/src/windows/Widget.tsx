@@ -10,6 +10,7 @@ import { t } from '../../../shared/i18n'
 import { Logo } from '../components/Logo'
 import { LevelBars } from '../components/LevelBars'
 import { LiveWords } from '../components/Transcript'
+import { useMeLabel } from '../components/People'
 import { glide } from '../motion'
 import { afterFinal, joinWords } from '../../../shared/liveWords'
 import { ScrollFade } from '../components/ScrollFade'
@@ -118,6 +119,7 @@ function Recording({ view }: { view: WidgetView }) {
 const RECENT_LINES = 80
 
 function Preview({ view, open }: { view: WidgetView; open: boolean }) {
+  const meLabel = useMeLabel()
   const [lines, setLines] = useState<Array<Omit<Segment, 'id'>>>([])
   const [parts, setParts] = useState<Record<string, TranscriptPartial>>({})
   const [loaded, setLoaded] = useState(false)
@@ -213,7 +215,7 @@ function Preview({ view, open }: { view: WidgetView; open: boolean }) {
       {!loaded ? <Loading layout="transcript" testId="widget-preview-loading" /> : !grouped.length && <p className="widget-preview-empty">{failed ? t("Couldn't load the transcript. Open Yogurt to try again.") : t('Listening for speech…')}</p>}
       {grouped.map(turn => {
         const first = turn[0], me = first.track === 'me'
-        const who = me ? t('You') : first.speaker || t('Them')
+        const who = me ? (meLabel || t('You')) : first.speaker || t('Them')
         const color = me || !('speakerColor' in first) ? undefined : first.speakerColor
         return <div key={`${first.track}:${first.startMs}`} className="widget-preview-turn" data-me={me}>
           <span className="widget-preview-speaker" data-color={color} data-folder-color={color === undefined ? undefined : SPEAKER_COLORS[color]}>{who}</span>

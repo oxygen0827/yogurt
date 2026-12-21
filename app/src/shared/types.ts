@@ -297,9 +297,11 @@ export type YogurtApi = {
   }
   settings: {
     /** myName: what the person is called in meetings (their Mac's full name, macName, when they never changed it) */
-    get(): Promise<{ theme: Theme; openAtLogin: boolean; showInMenuBar: boolean; /** the language picked; '' follows the Mac */ language: string; /** the language in use */ locale: string; /** the Mac's language, among Yogurt's */ systemLocale: string; myName: string; macName: string; /** a recording stops by itself when its call ends (off: ask first) */ stopWhenCallEnds: boolean; recordingReminder: boolean; keepRecordings: boolean; /** personal jargon, spelled as typed */ jargon: string[]; /** learned or manual ASR correction rules */ corrections: import('./jargon').JargonCorrection[]; /** the language people speak in meetings */ spoken: import('./spoken').Spoken }>
+    get(): Promise<{ theme: Theme; openAtLogin: boolean; showInMenuBar: boolean; /** the language picked; '' follows the Mac */ language: string; /** the language in use */ locale: string; /** the Mac's language, among Yogurt's */ systemLocale: string; myName: string; macName: string; /** display label for the mic track in transcripts, summaries, and exports (null keeps "You") */ myLabel: string | null; useMyNameInNotes: boolean; /** a recording stops by itself when its call ends (off: ask first) */ stopWhenCallEnds: boolean; recordingReminder: boolean; keepRecordings: boolean; /** personal jargon, spelled as typed */ jargon: string[]; /** learned or manual ASR correction rules */ corrections: import('./jargon').JargonCorrection[]; /** the language people speak in meetings */ spoken: import('./spoken').Spoken }>
     /** blank goes back to the Mac's full name */
     setName(name: string): Promise<void>
+    setUseMyNameInNotes(on: boolean): Promise<void>
+    onMe(cb: (label: string | null) => void): () => void
     setTheme(v: Theme): Promise<void>
     setOpenAtLogin(on: boolean): Promise<void>
     setShowInMenuBar(on: boolean): Promise<void>

@@ -28,8 +28,9 @@ const trayLabel = () => osWords({ mac: t('Show Yogurt in the menu bar'), windows
 /** focus: the setting a toast's Settings button opens, recordings or notes-model */
 export function Settings({ revision = 0, focus, openSpeakerMeeting }: { revision?: number; focus?: string; openSpeakerMeeting: (id: string) => void }) {
   const [perms, setPerms] = useState<PermissionStatus>()
-  const [prefs, setPrefs] = useState<{ theme: Theme; openAtLogin: boolean; showInMenuBar: boolean; myName: string; macName: string; stopWhenCallEnds: boolean; recordingReminder: boolean; keepRecordings: boolean }>()
+  const [prefs, setPrefs] = useState<{ theme: Theme; openAtLogin: boolean; showInMenuBar: boolean; myName: string; macName: string; useMyNameInNotes: boolean; stopWhenCallEnds: boolean; recordingReminder: boolean; keepRecordings: boolean }>()
   const [name, setName] = useState('')
+  const zh = language().startsWith('zh')
   const [generalReady, setGeneralReady] = useState(false)
   const scroll = useScrollMemory<HTMLDivElement>('settings', !!prefs && !!perms)
   useEffect(() => { void window.yogurt.settings.get().then(setPrefs) }, [revision])
@@ -47,8 +48,15 @@ export function Settings({ revision = 0, focus, openSpeakerMeeting }: { revision
     if (!prefs) return
     const clean = name.replace(/\s+/g, ' ').trim()
     const next = clean || prefs.macName
-    setName(next); setPrefs({ ...prefs, myName: next })
+    const custom = !!clean && clean !== prefs.macName
+    setName(next); setPrefs({ ...prefs, myName: next, ...(custom ? { useMyNameInNotes: true } : {}) })
     void window.yogurt.settings.setName(clean)
+  }
+  const toggleUseMyName = () => {
+    if (!prefs) return
+    const on = !prefs.useMyNameInNotes
+    setPrefs({ ...prefs, useMyNameInNotes: on })
+    void window.yogurt.settings.setUseMyNameInNotes(on)
   }
   const login = () => {
     if (!prefs) return
@@ -89,6 +97,19 @@ export function Settings({ revision = 0, focus, openSpeakerMeeting }: { revision
               <input id="settings-name" data-testid="settings-name" value={name} maxLength={80} autoComplete="name" spellCheck={false}
                 onChange={(e) => setName(e.target.value)} onBlur={saveName} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
                 className="settings-name-field" />
+            </div>
+            <div className="settings-row">
+              <div className="settings-row-copy">
+                <p className="settings-label">{zh ? '在转写和摘要中标注我的名字' : 'Use my name in transcripts and summaries'}</p>
+                <p className="settings-description">{zh
+                  ? `开启后，麦克风记录的发言和纪要/导出中的「你」会显示为「${prefs?.myName || name || '你'}」，方便分享给团队。`
+                  : `Label your mic speech, summaries, and exports as "${prefs?.myName || name || 'You'}" instead of "You" for easier sharing.`}</p>
+              </div>
+              <button data-testid="use-my-name-toggle" role="switch" aria-checked={!!prefs?.useMyNameInNotes}
+                aria-label={zh ? '在转写和摘要中标注我的名字' : 'Use my name in transcripts and summaries'}
+                onClick={toggleUseMyName} className="settings-toggle">
+                <span className="settings-toggle-knob" />
+              </button>
             </div>
             <div className="settings-row">
               <div className="settings-row-copy">

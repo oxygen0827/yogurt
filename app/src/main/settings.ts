@@ -5,6 +5,8 @@ import { spokenOf, type Spoken } from '../shared/spoken'
 
 /** theme: light or dark regardless of the system; follows the system when left out. language: the interface's, the computer's when left out */
 export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what the person is called in their meetings; their Mac's full name when left out */ myName?: string
+  /** use the owner's name/nickname instead of "You" in transcripts, summaries, and exports; auto-enabled when a custom myName is set */
+  useMyNameInNotes?: boolean
   /** the first-run questions were shown (answered or put off): never asked again */
   welcomed?: boolean
   /** the intro screens were read or skipped (kept apart, so a restart halfway through goes on with the permissions) */
@@ -77,6 +79,13 @@ export function updateSettings(path: string, patch: Partial<Settings>): Settings
   const next = { ...loadSettings(path), ...patch }
   saveSettings(path, next)
   return next
+}
+
+/** The name used for the owner ("You") in transcripts, summaries, and exports; null keeps "You". */
+export function meDisplayName(s: Settings, macName: string): string | null {
+  if (s.useMyNameInNotes === false) return null
+  if (s.useMyNameInNotes === true) return s.myName?.trim() || macName.trim() || null
+  return s.myName?.trim() || null
 }
 
 /** The language picked in Settings; the computer's when none (or one Yogurt no longer has) */

@@ -3,7 +3,7 @@ import type { Meeting, Segment, Store } from '../store'
 import type { NotesModel } from './model'
 import type { Queue } from './queue'
 import { READ_BACKLOG_MS } from './queue'
-import { cutTurn, languageName, partBudget, reusable, summaryHead, summaryPrompt, SUMMARY_TOKENS, tidyNotes, transcriptHead, transcriptText, wholeBudget, type PartSummary } from './enhance'
+import { cutTurn, languageName, partBudget, reusable, summaryHead, summaryPrompt, SUMMARY_TOKENS, tidyNotes, transcriptHeadFor, transcriptText, wholeBudget, type PartSummary } from './enhance'
 
 /**
  * Reading a meeting into the notes model while it is recorded, so the notes start within seconds of stopping
@@ -42,7 +42,7 @@ export const STEP_CHARS = 8000
  * SETTLE_MS before now. The last turn is held back, as the same voice may go on. final: the meeting is over and
  * every line is in.
  */
-export function stableTurns(segments: Segment[], nowMs: number, o: { final?: boolean } = {}): { lines: string[]; untilMs: number; segments: Segment[] } {
+export function stableTurns(segments: Segment[], nowMs: number, o: { final?: boolean; me?: string | null } = {}): { lines: string[]; untilMs: number; segments: Segment[] } {
   const cutoff = o.final ? Infinity : nowMs - SETTLE_MS
   const taken: Segment[] = []
   for (const s of segments) {
@@ -50,7 +50,7 @@ export function stableTurns(segments: Segment[], nowMs: number, o: { final?: boo
     taken.push(s)
   }
   if (!taken.length) return { lines: [], untilMs: 0, segments: [] }
-  const lines = transcriptText(taken).split('\n')
+  const lines = transcriptText(taken, o.me).split('\n')
   if (o.final) return { lines, untilMs: taken.at(-1)!.endMs, segments: taken }
   // the segments of the last turn are left for next time
   let k = taken.length
@@ -65,7 +65,7 @@ export function shouldReadAhead(s: { live: boolean; backlogMs: number; untilMs: 
 }
 
 /** what is read in: the notes prompt as far as these lines */
-export const readAheadText = (lines: string[]): string => transcriptHead + lines.join('\n')
+export const readAheadText = (lines: string[], me?: string | null): string => transcriptHeadFor(me) + lines.join('\n')
 
 /**
  * A long meeting's finished parts, as the line index each ends at (exclusive), from line `from`: a part is finished
@@ -138,6 +138,7 @@ export function hookReadAhead(p: {
   every?: (fn: () => void, ms: number) => () => void
   /** local checks on short clips read ahead more often (default READ_EVERY_MS) */
   readEveryMs?: number
+  meLabel?: () => string | null
 }) {
   const now = p.now ?? Date.now
   const every = p.every ?? ((fn, ms) => { const t = setInterval(fn, ms); return () => clearInterval(t) })
@@ -147,7 +148,8 @@ export function hookReadAhead(p: {
   const kept = new Map<string, PartSummary[]>()
 
   const job = (id: string, s: Session, final: boolean) => async (signal: AbortSignal) => {
-    const { lines: stable, untilMs } = stableTurns(p.store.segments(id), now() - s.startedAt, { final })
+    const me = p.meLabel?.()
+    const { lines: stable, untilMs } = stableTurns(p.store.segments(id), now() - s.startedAt, { final, me })
     if (!stable.length) return
     const llm = await p.model.llm(signal)
     if (!llm.readAhead || signal.aborted) return
@@ -158,10 +160,10 @@ export function hookReadAhead(p: {
       return lines.map((l) => s.counts.get(l)!)
     }
     const total = (await count(stable)).reduce((a, b) => a + b + 1, 0)
-    if (!s.parts.length && total <= (await wholeBudget(llm, language)) - MARGIN_TOKENS) {
-      await llm.readAhead(readAheadText(stable), signal)
+    if (!s.parts.length && total <= (await wholeBudget(llm, language, '', me)) - MARGIN_TOKENS) {
+      await llm.readAhead(readAheadText(stable, me), signal)
     } else {
-      const max = await partBudget(llm, language)
+      const max = await partBudget(llm, language, me)
       const lines = splitLong(stable, max)
       const tokens = await count(lines)
       // a long meeting: parts that no longer match (names settled after it) are dropped from the first one that differs
@@ -172,14 +174,14 @@ export function hookReadAhead(p: {
         const part = lines.slice(from, end).join('\n')
         const n = s.parts.length + 1
         // read in steps first (they can be stopped); the chat then only reads the question and writes
-        await llm.readAhead(summaryHead(n) + part, signal)
+        await llm.readAhead(summaryHead(n, me) + part, signal)
         if (signal.aborted) return
-        const summary = tidyNotes(await llm.chat(summaryPrompt(part, n, language), () => {}, { summary: true, maxTokens: SUMMARY_TOKENS }))
+        const summary = tidyNotes(await llm.chat(summaryPrompt(part, n, language, me), () => {}, { summary: true, maxTokens: SUMMARY_TOKENS }))
         if (signal.aborted) return
         s.parts.push({ lines: lines.slice(from, end), summary })
         from = end
       }
-      await llm.readAhead(summaryHead(s.parts.length + 1) + lines.slice(from).join('\n'), signal)
+      await llm.readAhead(summaryHead(s.parts.length + 1, me) + lines.slice(from).join('\n'), signal)
     }
     if (!signal.aborted) s.readMs = untilMs
   }

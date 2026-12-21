@@ -17,11 +17,11 @@ function notesOf(store: Pick<Store, 'notes'>, id: string, side: unknown): string
  * Copy and export. The window only says which meeting and which side; the text is built here from what is saved,
  * and the file goes where the save dialog says, never to a path the window made up.
  */
-export function hookShare(d: { store: Pick<Store, 'meeting' | 'notes' | 'segments'>; window: () => BrowserWindow | undefined }) {
+export function hookShare(d: { store: Pick<Store, 'meeting' | 'notes' | 'segments'>; window: () => BrowserWindow | undefined; me?: () => string | null }) {
   ipcMain.handle('share:copy', async (_e, id: unknown, what: unknown, side: unknown): Promise<'copied' | 'nothing' | 'failed'> => {
     if (typeof id !== 'string' || (what !== 'notes' && what !== 'transcript')) return 'nothing'
     const data = what === 'transcript'
-      ? transcriptClipboard(d.store.segments(id))
+      ? transcriptClipboard(d.store.segments(id), { me: d.me?.() })
       : toClipboard(notesOf(d.store, id, side))
     if (!data.text.trim()) return 'nothing'
     try {
@@ -49,7 +49,7 @@ export function hookShare(d: { store: Pick<Store, 'meeting' | 'notes' | 'segment
       // Stage on the destination's filesystem: a failed write must not truncate an earlier export.
       staging = await mkdtemp(join(dirname(path), '.yogurt-export-'))
       const file = join(staging, 'notes.md')
-      await writeFile(file, toMarkdownFile(m, notesOf(d.store, m.id, side as Side), d.store.segments(m.id)), 'utf8')
+      await writeFile(file, toMarkdownFile(m, notesOf(d.store, m.id, side as Side), d.store.segments(m.id), { me: d.me?.() }), 'utf8')
       await rename(file, path)
       return 'saved'
     } catch (err) {

@@ -39,9 +39,10 @@ export function languageName(code: string | null | undefined): string {
   try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? '' } catch { return '' }
 }
 
-/** "You: …" for the mic, "<Name>: …" for the other side when the call app showed who talked, "Them: …" otherwise */
-export function transcriptText(segments: Segment[]): string {
-  const who = (s: Segment) => (s.track === 'me' ? 'You' : s.speaker || 'Them')
+/** "You: …" (or "<Owner>: …") for the mic, "<Name>: …" for the other side when the call app showed who talked, "Them: …" otherwise */
+export function transcriptText(segments: Segment[], ownerSpeaker?: string | null): string {
+  const me = ownerSpeaker?.trim() || 'You'
+  const who = (s: Segment) => (s.track === 'me' ? me : s.speaker || 'Them')
   const turns: Array<{ who: string; text: string }> = []
   for (const s of segments) {
     const w = who(s)
@@ -56,6 +57,8 @@ type PromptInput = {
   title: string; attendees: Person[]; mine: string; transcript: string; language: string
   /** the person who recorded it, so the invite's other person is known */
   me?: string
+  /** configured display name for the mic speaker when replacing "You" */
+  ownerSpeaker?: string
   /** how long the meeting was */
   minutes?: number
   /** the transcript is part summaries */
@@ -73,8 +76,22 @@ type PromptInput = {
  */
 export const transcriptHead = 'Here is the transcript of a meeting. Each line starts with who said it: "You" is the person who recorded it, a name is someone on the call, and "Them" is the other side of the call when no name is known. What to do with it comes after it.\n<transcript>\n'
 
+export const transcriptHeadFor = (ownerSpeaker?: string | null): string => {
+  const owner = ownerSpeaker?.trim()
+  return owner
+    ? `Here is the transcript of a meeting. Each line starts with who said it: ${JSON.stringify(owner)} is the person who recorded it, a name is someone on the call, and "Them" is the other side of the call when no name is known. What to do with it comes after it.\n<transcript>\n`
+    : transcriptHead
+}
+
 /** the rule about people, for the notes and for answers about a meeting */
 export const peopleRule = '- People: use their names when known, and "You" for the person these notes are for. "Them" is not a name: write who they are in plain words ("the client", "the other person"), or leave out who said it. Never make up a name.'
+
+export const peopleRuleFor = (ownerSpeaker?: string | null): string => {
+  const owner = ownerSpeaker?.trim()
+  return owner
+    ? `- People: use their names when known, including ${JSON.stringify(owner)} for the person who recorded it (always refer to them as ${owner}, never as "You" or "you", so the notes can be shared with others). "Them" is not a name: write who they are in plain words ("the client", "the other person"), or leave out who said it. Never make up a name.`
+    : peopleRule
+}
 
 /** the one other person invited, when there is exactly one: "Them" is then that person */
 function onlyOther(attendees: Person[], me = ''): string | undefined {
@@ -93,23 +110,26 @@ export function enhancePrompt(i: PromptInput): string {
   const other = onlyOther(i.attendees, i.me)
   const mine = i.mine.trim()
   const mins = i.minutes != null ? Math.max(1, Math.round(i.minutes)) : undefined
+  const owner = i.ownerSpeaker?.trim() || ''
+  const ownerRef = owner ? JSON.stringify(owner) : '"You"'
+  const ownerWord = owner || 'You'
   return [
     ...(i.parts ? [
-      'You will write the notes for a meeting that just ended. It was long, so here are notes on each part of it, in order, written from its transcript ("You" is the person these notes are for):',
+      `You will write the notes for a meeting that just ended. It was long, so here are notes on each part of it, in order, written from its transcript (${ownerRef} is the person these notes are for):`,
       '<transcript>', i.transcript, '</transcript>',
-    ] : [transcriptHead + i.transcript, '</transcript>']),
+    ] : [transcriptHeadFor(owner) + i.transcript, '</transcript>']),
     '',
-    'Write the notes for this meeting, which just ended, for "You" to read later: the work that was talked about, what was decided, and who will do what.',
+    `Write the notes for this meeting, which just ended, for ${ownerRef} to read later: the work that was talked about, what was decided, and who will do what.`,
     '',
     `Meeting: ${i.title || 'Untitled'}`,
-    `People invited: ${people.length ? people.join(', ') : 'not known'}. "You" is the person these notes are for.${other ? ` "Them" is ${other}.` : ''}`,
-    ...(i.oneMic ? ['Nothing came from a call: everyone in the room was heard on one microphone, so every line says "You" whoever spoke. If several people talked, credit something to "You" only when the line itself makes clear who said it, and otherwise leave out who said it.'] : []),
+    `People invited: ${people.length ? people.join(', ') : 'not known'}. ${ownerRef} is the person these notes are for.${other ? ` "Them" is ${other}.` : ''}`,
+    ...(i.oneMic ? [`Nothing came from a call: everyone in the room was heard on one microphone, so every line says "${ownerWord}" whoever spoke. If several people talked, credit something to ${ownerRef} only when the line itself makes clear who said it, and otherwise leave out who said it.`] : []),
     ...(mins != null ? [`Length: about ${mins} minute${mins === 1 ? '' : 's'}.`] : []),
     '',
     ...(mine ? ['Notes they typed, before or during the meeting. They show what they care about and flagged, and facts they know that may not have been said. They are hints for writing the notes, not text to copy:', '<notes>', mine, '</notes>', ''] : []),
     'How to write them, so they read at a glance:',
     `- Write in ${lang}, headings too.`,
-    peopleRule,
+    peopleRuleFor(owner),
     ...(i.spelling ? [i.spelling] : []),
     '- Markdown only. Start right away with the first "## " topic: no title, no introduction, nothing after the last bullet.',
     '- Notes are about the work: customers, deals and prices, numbers, plans, problems, launches, what each person is working on, what was decided. Leave out what was off topic: small talk, greetings, weekends and trips, hobbies, side projects, jokes, gear, errands and other personal chat, and talk about the call itself. Something personal goes in only if the meeting was about it.',
@@ -124,7 +144,7 @@ export function enhancePrompt(i: PromptInput): string {
       '- Their notes can be a plan or a script made before the meeting: a question or step in it goes in only if the transcript shows it was asked or done, with what came of it.',
     ] : []),
     '- Use only what was said or typed. Never make anything up.',
-    `- Last, "## Next steps" (in ${lang}) only if someone said they would do something after the meeting: one bullet each, as "- **Name:** what they will do, by when" (when only if it was said), "**You:**" for the person these notes are for, plain words for someone without a name, like "**The designer:**". Leave out jokes and personal errands. Otherwise leave the section out.`,
+    `- Last, "## Next steps" (in ${lang}) only if someone said they would do something after the meeting: one bullet each, as "- **Name:** what they will do, by when" (when only if it was said), "**${ownerWord}:**" for the person these notes are for, plain words for someone without a name, like "**The designer:**". Leave out jokes and personal errands. Otherwise leave the section out.`,
     '',
     'The shape, with made-up placeholders:',
     '## <topic>',
@@ -138,14 +158,20 @@ export function enhancePrompt(i: PromptInput): string {
 }
 
 /** How part n's summary prompt starts, its transcript right after: the same whatever comes later, so it can be read in early */
-export const summaryHead = (n: number) => `Here is part ${n} of a long meeting's transcript. "You" is the person taking notes.\n<transcript>\n`
+export const summaryHead = (n: number, ownerSpeaker?: string | null) => {
+  const owner = ownerSpeaker?.trim()
+  const ref = owner ? JSON.stringify(owner) : '"You"'
+  return `Here is part ${n} of a long meeting's transcript. ${ref} is the person taking notes.\n<transcript>\n`
+}
 
-export function summaryPrompt(part: string, n: number, language: string): string {
+export function summaryPrompt(part: string, n: number, language: string, ownerSpeaker?: string | null): string {
   const lang = language || 'the language the transcript is in'
+  const owner = ownerSpeaker?.trim()
+  const ref = owner ? JSON.stringify(owner) : '"You"'
   return [
-    summaryHead(n) + part, '</transcript>',
+    summaryHead(n, ownerSpeaker) + part, '</transcript>',
     '',
-    `Write compact notes on this part only, in ${lang}: every topic discussed with its concrete details (numbers, dates, names, tools, examples), what was decided, open questions, and who agreed to do what (by name, "You" for the person taking notes).`,
+    `Write compact notes on this part only, in ${lang}: every topic discussed with its concrete details (numbers, dates, names, tools, examples), what was decided, open questions, and who agreed to do what (by name, ${ref} for the person taking notes).`,
     'Short "- " bullets grouped under a "### " line naming the topic. Nothing else: no introduction, no closing line.',
   ].join('\n')
 }
@@ -279,13 +305,18 @@ export function withoutCopies(md: string, mine: string): string {
 /** a "- **Name:** task" bullet */
 const OWNER = /^\s*[-*]\s+\*\*[^*\n]+:\*\*/m
 
-const nextStepsPrompt = (language: string) =>
-  `Now write only the "## Next steps" section (heading in ${language || 'the same language'}): one bullet per thing someone will do after the meeting, as "- **Name:** what they will do, by when" (the when only if it was said), "You" for the person these notes are for, and plain words for who they are for someone without a name ("Them" is not a name). If nobody is to do anything, answer only NONE. Nothing else.`
+const nextStepsPrompt = (language: string, ownerSpeaker?: string | null) => {
+  const owner = ownerSpeaker?.trim()
+  const ref = owner ? JSON.stringify(owner) : '"You"'
+  return `Now write only the "## Next steps" section (heading in ${language || 'the same language'}): one bullet per thing someone will do after the meeting, as "- **Name:** what they will do, by when" (the when only if it was said), ${ref} for the person these notes are for, and plain words for who they are for someone without a name ("Them" is not a name). If nobody is to do anything, answer only NONE. Nothing else.`
+}
 
 export type EnhanceInput = {
   meeting: { title: string; attendees: Person[] }; mine: string; segments: Segment[]; language: string | null
   /** the person who recorded it */
   me?: string
+  /** configured display name for the mic speaker when replacing "You" */
+  ownerSpeaker?: string | null
   /** the meeting's names and companies: the transcript is respelled with them, and the model told how they are spelled */
   words?: MeetingWords
   /**
@@ -316,14 +347,14 @@ export function cleanTitle(raw: string, me = ''): string {
 }
 
 /** the most transcript (in tokens) the notes prompt holds whole, with room for the notes */
-export async function wholeBudget(llm: Pick<Llm, 'count' | 'contextSize'>, language: string, mine = ''): Promise<number> {
-  const [overhead] = await llm.count([enhancePrompt({ title: '', attendees: [], mine, transcript: '', language, minutes: 60 })])
+export async function wholeBudget(llm: Pick<Llm, 'count' | 'contextSize'>, language: string, mine = '', ownerSpeaker?: string | null): Promise<number> {
+  const [overhead] = await llm.count([enhancePrompt({ title: '', attendees: [], mine, transcript: '', language, minutes: 60, ...(ownerSpeaker?.trim() ? { ownerSpeaker: ownerSpeaker.trim() } : {}) })])
   return llm.contextSize - overhead - NOTES_TOKENS
 }
 
 /** the biggest part of a long meeting, in tokens */
-export async function partBudget(llm: Pick<Llm, 'count' | 'contextSize'>, language: string): Promise<number> {
-  const [overhead] = await llm.count([summaryPrompt('', 1, language)])
+export async function partBudget(llm: Pick<Llm, 'count' | 'contextSize'>, language: string, ownerSpeaker?: string | null): Promise<number> {
+  const [overhead] = await llm.count([summaryPrompt('', 1, language, ownerSpeaker)])
   return Math.max(500, Math.min(MAX_PART_TOKENS, llm.contextSize - overhead - SUMMARY_TOKENS - 64))
 }
 
@@ -357,9 +388,10 @@ export async function enhance(input: EnhanceInput, llm: Llm, onToken: (text: str
   let first = Infinity, last = -Infinity
   for (const s of input.segments) { first = Math.min(first, s.startMs); last = Math.max(last, s.endMs) }
   const minutes = input.segments.length ? (last - first) / 60_000 : undefined
-  const base = { title: input.meeting.title, attendees: input.meeting.attendees, mine: input.mine, language, minutes, me: input.me, spelling: input.words && spellingLine(input.words), oneMic: oneMic(input.segments) }
+  const ownerSpeaker = input.ownerSpeaker?.trim() || undefined
+  const base = { title: input.meeting.title, attendees: input.meeting.attendees, mine: input.mine, language, minutes, me: input.me, ...(ownerSpeaker ? { ownerSpeaker } : {}), spelling: input.words && spellingLine(input.words), oneMic: oneMic(input.segments) }
   const segments = input.words ? input.segments.map((x) => ({ ...x, text: respell(x.text, input.words!) })) : input.segments
-  let transcript = transcriptText(segments)
+  let transcript = transcriptText(segments, ownerSpeaker)
   let parts = false
 
   for (let round = 0; round < 3; round++) {
@@ -369,7 +401,7 @@ export async function enhance(input: EnhanceInput, llm: Llm, onToken: (text: str
     const total = lineTokens.reduce((a, b) => a + b + 1, 0)
     // parts summarised during the meeting mean it was too long already: those are used even if it fits now
     if (!done.length && overhead + total + NOTES_TOKENS <= llm.contextSize) break
-    const max = await partBudget(llm, language)
+    const max = await partBudget(llm, language, ownerSpeaker)
     const from = done.reduce((n, p) => n + p.lines.length, 0)
     const rest = lineTokens.slice(from).reduce((a, b) => a + b + 1, 0)
     // even parts read better than one full part and a scrap
@@ -381,7 +413,7 @@ export async function enhance(input: EnhanceInput, llm: Llm, onToken: (text: str
     for (const piece of pieces) {
       const n = summaries.length + 1
       onPart?.(n, done.length + pieces.length)
-      summaries.push(tidyNotes(await llm.chat(summaryPrompt(piece, n, language), () => {}, { summary: true, maxTokens: SUMMARY_TOKENS })))
+      summaries.push(tidyNotes(await llm.chat(summaryPrompt(piece, n, language, ownerSpeaker), () => {}, { summary: true, maxTokens: SUMMARY_TOKENS })))
     }
     transcript = summaries.map((s, i) => `Part ${i + 1}:\n${s}`).join('\n')
     parts = true
@@ -400,7 +432,7 @@ export async function enhance(input: EnhanceInput, llm: Llm, onToken: (text: str
       held += t
       if (held.trimStart().startsWith('#')) { showing = true; onToken(`\n${held.trimStart()}`) }
     }
-    const more = tidyNotes(await llm.chat(nextStepsPrompt(language), show, { maxTokens: 400, before: [prompt, md] }))
+    const more = tidyNotes(await llm.chat(nextStepsPrompt(language, ownerSpeaker), show, { maxTokens: 400, before: [prompt, md] }))
     // only a real next-steps list is kept; anything else it said is dropped
     if (OWNER.test(more)) md = `${md}\n${more}`
   }

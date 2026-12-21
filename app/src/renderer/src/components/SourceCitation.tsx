@@ -8,6 +8,7 @@ import { surfaceMotion, useReducedMotion } from '../motion'
 import { citationPassage } from '../../../shared/citations'
 import { citationCardPassage, citationLineWindow } from '../../../shared/citationCard'
 import { InlineText } from './InlineText'
+import { useMeLabel } from './People'
 import type { PMNode } from '../../../shared/markdown'
 
 const CITATION_BUBBLES = true
@@ -66,6 +67,7 @@ export function SourceCitationCard({ source, sentence, triggerId, animate, onOpe
 }
 
 function TranscriptPassage({ preview }: { preview: ReturnType<typeof citationCardPassage> }) {
+  const meLabel = useMeLabel()
   const ref = useRef<HTMLDivElement>(null)
   const [window, setWindow] = useState({ start: 0, end: preview.lines.length })
   const [width, setWidth] = useState(0)
@@ -98,7 +100,7 @@ function TranscriptPassage({ preview }: { preview: ReturnType<typeof citationCar
     {turns(preview.lines.slice(window.start, window.end)).map(turn => {
       const first = turn[0], me = first.track === 'me', named = me || !!first.speaker
       return <div key={first.index} className="transcript-turn" data-track={first.track}>
-        {named && <span className="line-who citation-speaker" data-folder-color={first.color}>{me ? t('You') : first.speaker}</span>}
+        {named && <span className="line-who citation-speaker" data-folder-color={first.color}>{me ? (meLabel || t('You')) : first.speaker}</span>}
         {turn.map((line, i) => <p key={line.index} data-citation-line={line.index} data-citation-part={line.index === preview.matchedLine ? 'match' : 'context'} data-track={line.track} dir="auto"
           className={`bubble bubble-${line.track}`} data-continuation={!named || i > 0 || undefined}>
           <span className="citation-lines" style={{ WebkitLineClamp: 6 }}>{line.index === window.start && window.start > 0 && '… '}{line.text}{line.index === window.end - 1 && window.end < preview.lines.length && ' …'}</span>

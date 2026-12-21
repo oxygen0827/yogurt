@@ -94,25 +94,25 @@ export function toClipboard(md: string): { text: string; html: string } {
 }
 
 /** The same for a transcript */
-export function transcriptClipboard(lines: Segment[]): { text: string; html: string } {
-  const doc = transcriptDoc(lines)
+export function transcriptClipboard(lines: Segment[], o: { me?: string | null } = {}): { text: string; html: string } {
+  const doc = transcriptDoc(lines, o)
   return { text: docText(doc), html: docHtml(doc) }
 }
 
 // ---------- transcript ----------
 
-/** Who said a line: You on the mic; on the other side the name the call showed, Them when it showed none */
-export const whoSaid = (l: Pick<Segment, 'track' | 'speaker'>): string => (l.track === 'me' ? t('You') : l.speaker || t('Them'))
+/** Who said a line: You (or configured owner name) on the mic; on the other side the name the call showed, Them when it showed none */
+export const whoSaid = (l: Pick<Segment, 'track' | 'speaker'>, me?: string | null): string => (l.track === 'me' ? me?.trim() || t('You') : l.speaker || t('Them'))
 
 const text = (s: string, bold = false): PMNode => (bold ? { type: 'text', text: s, marks: [{ type: 'bold' }] } : { type: 'text', text: s })
 const para = (...content: PMNode[]): PMNode => (content.length ? { type: 'paragraph', content } : { type: 'paragraph' })
 
 /** A transcript as a document: a bold name and time, then what they said, a blank line between turns */
-export function transcriptDoc(lines: Segment[], o: { gap?: boolean } = {}): PMNode {
+export function transcriptDoc(lines: Segment[], o: { gap?: boolean; me?: string | null } = {}): PMNode {
   const content: PMNode[] = []
   for (const turn of turns([...lines].sort((a, b) => a.startMs - b.startMs))) {
     if (content.length) content.push(para())
-    content.push(para(text(whoSaid(turn[0]), true), text(` (${clock(turn[0].startMs)})`)))
+    content.push(para(text(whoSaid(turn[0], o.me), true), text(` (${clock(turn[0].startMs)})`)))
     // in the file a blank line keeps viewers from running the name into the words
     if (o.gap) content.push(para())
     content.push(para(text(turn.map((l) => l.text.trim()).join(' '))))
@@ -123,7 +123,7 @@ export function transcriptDoc(lines: Segment[], o: { gap?: boolean } = {}): PMNo
 // ---------- file ----------
 
 /** The Markdown file: title, date and a link to Yogurt, people, the notes, then the transcript with names */
-export function toMarkdownFile(meeting: Meeting, notes: string, segments: Segment[]): string {
+export function toMarkdownFile(meeting: Meeting, notes: string, segments: Segment[], o: { me?: string | null } = {}): string {
   const when = new Date(meeting.startedAt).toLocaleString(language(), { dateStyle: 'long', timeStyle: 'short' })
   const title = meeting.title.replace(/\s+/g, ' ').trim()
   // a small credit on the date line: whoever the file is shared with can find the app
@@ -134,7 +134,7 @@ export function toMarkdownFile(meeting: Meeting, notes: string, segments: Segmen
   const body = notes.replace(/<\/?mine>/g, '').trim()
   const out = [head.join('\n')]
   if (body) out.push(body)
-  if (segments.length) out.push(`## ${t('Transcript')}\n\n${docToMd(transcriptDoc(segments, { gap: true }))}`)
+  if (segments.length) out.push(`## ${t('Transcript')}\n\n${docToMd(transcriptDoc(segments, { gap: true, me: o.me }))}`)
   return out.join('\n\n') + '\n'
 }
 

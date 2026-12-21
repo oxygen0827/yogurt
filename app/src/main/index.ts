@@ -22,7 +22,7 @@ import { meetingStorage } from './meetingStorage'
 import { weTypeTranscriber } from './asr/wetype'
 import { isFake, userDataDir } from './paths'
 import { logToFile } from './log'
-import { loadSettings, localeOf, keepsRecording, recordingReminderOn, spokenSetting, stopsWhenCallEnds, updateSettings } from './settings'
+import { loadSettings, localeOf, keepsRecording, meDisplayName, recordingReminderOn, spokenSetting, stopsWhenCallEnds, updateSettings } from './settings'
 import { CALL_GONE_MS, useCallApps } from './detect'
 import { systemLocale } from './locale'
 import { language as uiLanguage, onLanguage, setLanguage, t } from '../shared/i18n'
@@ -536,13 +536,13 @@ app.whenReady().then(() => {
     return storage.read()
   })
   ipcMain.handle('storage:cancel', () => { storage.cancel(); return storage.read() })
-  const files = meetingFiles(join(libraryDir, 'meetings'), store)
+  const settingsFile = join(userDataDir(), 'settings.json')
+  const meLabel = () => meDisplayName(loadSettings(settingsFile), macName())
+  const files = meetingFiles(join(libraryDir, 'meetings'), store, { me: meLabel })
   const meetingDir = files.dirOf
   storeRef = store
   store.markInterrupted()
   initMeetings(store)
-  // the person's own names, never given to the other side: the one in Settings and the Mac's
-  const settingsFile = join(userDataDir(), 'settings.json')
   setCalendarSelection(() => loadSettings(settingsFile))
   const me = () => loadSettings(settingsFile).myName?.trim() || macName()
   setOwnerName(me)
@@ -648,7 +648,7 @@ app.whenReady().then(() => {
   setup.onNotesModel(() => { queue.modelArrived(); conversations.refresh() })
   // chat across meetings: every finished meeting chunked and embedded in the background, last in the queue
   const library = new Library(store.db)
-  const indexer = createIndexer({ store, library, embedder, queue })
+  const indexer = createIndexer({ store, library, embedder, queue, meLabel })
   indexerRef = indexer
   setup.onEmbedModel(() => void indexer.schedule())
   onMeetingStart(() => queue.recordingChanged())
@@ -694,7 +694,7 @@ app.whenReady().then(() => {
   // the meeting is read into the model as it happens, so its notes start within seconds of stopping
   const readAhead = hookReadAhead({
     store, queue, model, live: id => !speakerTarget() && !cloud.active() && (readsAhead || canReadOnline(id)), backlogMs: transcriptionBacklogMs, language: meetingLanguage,
-    transcribed: async (id) => { await recordingFinished(id); await transcriptFinished(id) }, onStart: onMeetingStart, onStop: onMeetingStop,
+    transcribed: async (id) => { await recordingFinished(id); await transcriptFinished(id) }, onStart: onMeetingStart, onStop: onMeetingStop, meLabel,
   })
   const folderSuggestions = createFolderSuggestions({ store, queue, model, changed: () => win?.webContents.send('folders:changed') })
   let resumingId: string | null = null
@@ -711,7 +711,7 @@ app.whenReady().then(() => {
     onNoteEdited: (id, side, before, after) => { hotwords.learn(id, side, before, after) },
     // Windows and Linux: a note waiting while the model loads says so (a Mac shows what it always did)
     showLoading: true,
-    store, queue, model, language: meetingLanguage, onStop: onMeetingStopSaved, named: (id) => callNames.finished(id), earlier: id => speakerTarget() ? [] : readAhead.parts(id), me,
+    store, queue, model, language: meetingLanguage, onStop: onMeetingStopSaved, named: (id) => callNames.finished(id), earlier: id => speakerTarget() ? [] : readAhead.parts(id), me, meLabel,
     beforeSummary: async id => { await recordingFinished(id); await transcriptFinished(id); return speakers.beforeSummary(id) },
     transcribed: async (id) => { await recordingFinished(id); await transcriptFinished(id) },
     send: (v) => win?.webContents.send('notes:changed', v),
@@ -838,7 +838,7 @@ app.whenReady().then(() => {
   })
   // the mic picker under the note's bar: the mics, the chosen one, and switching while recording
   hookMics({ helper: micListHelper(process.platform) === 'system' || isFake() ? runHelper : audioHelper.run, settingsFile, send: (channel, payload) => win?.webContents.send(channel, payload) })
-  hookShare({ store, window: () => win })
+  hookShare({ store, window: () => win, me: meLabel })
   hookFolders({ store, changed: () => { win?.webContents.send('folders:changed'); folderSuggestions.refresh() } })
   // every meeting to one file and back; what an import adds shows up on home
   const copyingBackup = hookBackup({ db: store.db, dirOf: meetingDir, meetingsDir: join(libraryDir, 'meetings'), window: () => win, recording: () => !!activeMeeting() || !!resumingId,

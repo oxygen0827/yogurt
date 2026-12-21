@@ -264,6 +264,8 @@ const api: YogurtApi = {
     setShowInMenuBar: (on) => ipcRenderer.invoke('settings:menu-bar', on),
     setOpenAtLogin: (on) => ipcRenderer.invoke('settings:login', on),
     setName: (name) => ipcRenderer.invoke('settings:name', name),
+    setUseMyNameInNotes: (on) => ipcRenderer.invoke('settings:use-my-name', on),
+    onMe: (cb) => { const f = (_e: unknown, label: string | null) => cb(label); ipcRenderer.on('settings:me', f); return () => { ipcRenderer.off('settings:me', f) } },
     setStopWhenCallEnds: (on) => ipcRenderer.invoke('settings:auto-stop', on),
     setRecordingReminder: (on) => ipcRenderer.invoke('settings:recording-reminder', on),
     setKeepRecordings: (on) => ipcRenderer.invoke('settings:keep-recordings', on),

@@ -1,5 +1,5 @@
 import { BrowserWindow, ipcMain, nativeTheme } from 'electron'
-import { loadSettings, localeOf, recordingReminderOn, spokenSetting, stopsWhenCallEnds, updateSettings } from './settings'
+import { loadSettings, localeOf, meDisplayName, recordingReminderOn, spokenSetting, stopsWhenCallEnds, updateSettings } from './settings'
 import { systemLocale } from './locale'
 import { PERMISSION_KINDS, type PermissionKind, type Permissions } from './permissions'
 import { firstRunPlan, missing, nudge } from '../shared/onboarding'
@@ -21,8 +21,13 @@ export function hookPreferences(d: { file: string; permissions: Permissions; ask
   slowStartMs?: number
   /** the spoken language changed: the meeting being recorded follows it where it can */
   onSpoken?: (v: Spoken) => void
+  onMeChange?: (label: string | null) => void
   /** the permissions this computer has (supportedKinds in platform.ts); a Mac has them all */
   kinds?: readonly PermissionKind[] }) {
+  const sendMe = (label: string | null) => {
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('settings:me', label)
+    d.onMeChange?.(label)
+  }
   const kinds = d.kinds ?? PERMISSION_KINDS
   let plan: Promise<OnboardingPlan> | undefined
   // asked once per launch, so the list doesn't shrink under the person as they answer
@@ -49,13 +54,22 @@ export function hookPreferences(d: { file: string; permissions: Permissions; ask
     // what the Mac says, so a change in System Settings shows here
     // locale: every window (main, card, widget) shows the interface language
     // language: the one picked ('' is the Mac's); locale: the one in use; systemLocale: the Mac's, for the picker
-    return { theme: s.theme ?? 'system', openAtLogin: d.loginOn(s.openAtLogin), showInMenuBar: s.showInMenuBar !== false, language: isLocale(s.language) ? s.language : '', locale: localeOf(s, systemLocale()), systemLocale: systemLocale(), myName: s.myName?.trim() || d.macName(), macName: d.macName(), stopWhenCallEnds: stopsWhenCallEnds(s), recordingReminder: recordingReminderOn(s), keepRecordings: s.keepRecordings !== false, jargon: cleanJargon(s.jargon), corrections: cleanCorrections(s.corrections), spoken: spokenSetting(s) }
+    const myLabel = meDisplayName(s, d.macName())
+    return { theme: s.theme ?? 'system', openAtLogin: d.loginOn(s.openAtLogin), showInMenuBar: s.showInMenuBar !== false, language: isLocale(s.language) ? s.language : '', locale: localeOf(s, systemLocale()), systemLocale: systemLocale(), myName: s.myName?.trim() || d.macName(), macName: d.macName(), myLabel, useMyNameInNotes: myLabel !== null, stopWhenCallEnds: stopsWhenCallEnds(s), recordingReminder: recordingReminderOn(s), keepRecordings: s.keepRecordings !== false, jargon: cleanJargon(s.jargon), corrections: cleanCorrections(s.corrections), spoken: spokenSetting(s) }
   })
   // what the person is called in meetings (who "You" is when naming voices); blank: the Mac's full name again
   ipcMain.handle('settings:name', (_e, v: unknown) => {
     if (typeof v !== 'string') return
     const name = v.replace(/\s+/g, ' ').trim().slice(0, 80)
-    updateSettings(d.file, { myName: name && name !== d.macName() ? name : undefined })
+    const custom = name && name !== d.macName() ? name : undefined
+    const cur = loadSettings(d.file)
+    const next = updateSettings(d.file, { myName: custom, ...(custom && cur.useMyNameInNotes === false ? { useMyNameInNotes: undefined } : {}) })
+    sendMe(meDisplayName(next, d.macName()))
+  })
+  ipcMain.handle('settings:use-my-name', (_e, on: unknown) => {
+    if (typeof on !== 'boolean') return
+    const next = updateSettings(d.file, { useMyNameInNotes: on })
+    sendMe(meDisplayName(next, d.macName()))
   })
   // the interface language, applied at once: main's menus and notices, and every open window ('' is the Mac's)
   ipcMain.handle('settings:language', (_e, v: unknown) => {

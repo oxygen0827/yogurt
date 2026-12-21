@@ -48,6 +48,18 @@ export function useMyName() {
   return me
 }
 
+/** Display label for the mic track when the user chose to show their name instead of "You". */
+export function useMeLabel(): string | null {
+  const [label, setLabel] = useState<string | null>(null)
+  useEffect(() => {
+    let active = true
+    void window.yogurt.settings.get().then((s) => { if (active) setLabel(s.myLabel ?? null) })
+    const off = window.yogurt.settings.onMe?.((next) => { if (active) setLabel(next) })
+    return () => { active = false; off?.() }
+  }, [])
+  return label
+}
+
 /** Attendee membership and inline person editing, separate from the calendar details. */
 export function People({ m }: { m: Meeting }) {
   const [open, setOpen] = useState<false | 'pointer' | 'keyboard'>(false)

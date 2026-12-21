@@ -21,7 +21,7 @@ function atomic(file: string, body: string) {
 }
 
 /** The capture keeps its path until it finishes. Backups still use portable meeting IDs. */
-export function meetingFiles(root: string, store: Store) {
+export function meetingFiles(root: string, store: Store, o?: { me?: () => string | null }) {
   mkdirSync(root, { recursive: true })
   const db = store.db
   db.exec(`CREATE TABLE IF NOT EXISTS meeting_files (
@@ -82,7 +82,7 @@ export function meetingFiles(root: string, store: Store) {
     const notes = store.notes(id)
     const body = [notes.enhanced?.replace(/<\/?mine>/g, '').trim(), notes.mine.trim() && '## 我的笔记\n\n' + notes.mine.trim()].filter(Boolean).join('\n\n')
     const md = '# ' + m.title.replace(/\s+/g,' ') + '\n\n' + body + '\n'
-    const transcript = docToMd(transcriptDoc(store.segments(id), { gap: true })) + '\n'
+    const transcript = docToMd(transcriptDoc(store.segments(id), { gap: true, me: o?.me?.() })) + '\n'
     const nh = digest(md), th = digest(transcript)
     if (nh !== r?.notes) atomic(join(dir, '会议纪要.md'), md)
     if (th !== r?.transcript) atomic(join(dir, '转写.md'), transcript)

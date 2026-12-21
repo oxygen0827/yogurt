@@ -14,7 +14,7 @@ const BATCH = 8
  * without a vector are embedded, newest meetings first. Asked for after notes are written, at launch, after an import
  * and when the embedding model lands. The vectors for search are kept in memory and follow what changed.
  */
-export function createIndexer(o: { store: Pick<Store, 'meeting' | 'segments'>; library: Library; embedder: Embedder; queue: Pick<Queue, 'enqueue'> }) {
+export function createIndexer(o: { store: Pick<Store, 'meeting' | 'segments'>; library: Library; embedder: Embedder; queue: Pick<Queue, 'enqueue'>; meLabel?: () => string | null }) {
   const index = new VectorIndex()
   /** meetings whose vectors changed since the index was read: read again on the next search */
   const dirty = new Set<string>()
@@ -24,7 +24,7 @@ export function createIndexer(o: { store: Pick<Store, 'meeting' | 'segments'>; l
   const chunk = (meetingId: string, signature: string) => {
     const m = o.store.meeting(meetingId)
     if (!m) return
-    const chunks = chunkTranscript(o.store.segments(meetingId))
+    const chunks = chunkTranscript(o.store.segments(meetingId), o.meLabel?.())
     const spoke = chunks.flatMap((c) => c.speakers).filter((s) => s !== 'You' && s !== 'Them')
     const people = [...new Set([...m.attendees.map((a) => a.name.trim()).filter(Boolean), ...spoke])]
     o.library.setChunks(meetingId, signature, people, chunks)
